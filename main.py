@@ -23,6 +23,7 @@ TASKS = {
     "AI-DS-01": "Dataset inspection, audio audit, standardization, and handoff",
     "AI-DS-02": "Arabic and English code-switching text normalization",
     "AI-DS-03": "Leak-free grouped manifests and dataset release statistics",
+    "AI-ASR-01": "Evaluate or resume the local Whisper Medium baseline",
     "DATASET-RELEASE": "Build the grouped data-v1.1 release from cleaned metadata and source audio",
     "DATASET-CONSOLIDATION": "Safely consolidate and verify the normalized ASR dataset",
 }
@@ -45,7 +46,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--confirm-delete", action="store_true")
-    parser.add_argument("--releases", type=Path, help="Override the release source directory")
+    parser.add_argument(
+        "--releases", type=Path, help="Override the release source directory"
+    )
+    parser.add_argument("--manifest", type=Path, help="ASR JSONL manifest")
+    parser.add_argument("--model-path", type=Path, help="Local Whisper model directory")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--resume", action="store_true", help="Resume AI-ASR-01")
+    parser.add_argument("--force-recompute", action="store_true")
+    parser.add_argument(
+        "--yes", action="store_true", help="Confirm destructive recompute"
+    )
     return parser
 
 
@@ -69,6 +81,33 @@ def main(argv: Sequence[str] = ()) -> int:
             )
             result = TextNormalizationPipeline(input_dir, output_dir).run()
             logger.info("AI-DS-02 completed. Outputs: %s", result["outputs"])
+        elif task == "AI-ASR-01":
+            from airameet_ai.model_development.asr.config import (
+                DEFAULT_MANIFEST,
+                DEFAULT_OUTPUT_DIR,
+                WHISPER_MODEL_PATH,
+            )
+            from scripts.run_baseline_eval import main as run_asr
+
+            asr_args = [
+                "--manifest",
+                str(args.manifest or DEFAULT_MANIFEST),
+                "--output-dir",
+                str(args.output or DEFAULT_OUTPUT_DIR),
+                "--model-path",
+                str(args.model_path or WHISPER_MODEL_PATH),
+                "--device",
+                args.device,
+                "--batch-size",
+                str(args.batch_size),
+            ]
+            if args.resume:
+                asr_args.append("--resume")
+            if args.force_recompute:
+                asr_args.append("--force-recompute")
+            if args.yes:
+                asr_args.append("--yes")
+            return run_asr(asr_args)
         elif task == "DATASET-CONSOLIDATION":
             mode = args.mode or "merge"
             destination = args.output or PROJECT_ROOT / "data" / "asr-dataset"
@@ -88,8 +127,12 @@ def main(argv: Sequence[str] = ()) -> int:
             if result["status"] not in {"passed", "dry-run"}:
                 return 1
         elif task == "DATASET-RELEASE":
-            metadata_dir = args.input or settings.processed_data_dir / "Arabic-English-ASR"
-            release_dir = args.output or PROJECT_ROOT / "data" / "releases" / "data-v1.1"
+            metadata_dir = (
+                args.input or settings.processed_data_dir / "Arabic-English-ASR"
+            )
+            release_dir = (
+                args.output or PROJECT_ROOT / "data" / "releases" / "data-v1.1"
+            )
             result = DatasetReleasePipeline(
                 metadata_dir,
                 PROJECT_ROOT / "data",
@@ -100,8 +143,7 @@ def main(argv: Sequence[str] = ()) -> int:
         elif task == "AI-DS-03":
             result = ConsolidatedDatasetPipeline(
                 args.input or PROJECT_ROOT / "data" / "asr-dataset",
-                args.output
-                or settings.artifacts_dir / "data_engineering" / "reports",
+                args.output or settings.artifacts_dir / "data_engineering" / "reports",
             ).run()
             logger.info("AI-DS-03 consolidated dataset analysis completed: %s", result)
         else:

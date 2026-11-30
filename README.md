@@ -77,9 +77,82 @@ Application configuration, logging, and shared exceptions.
 
 Source datasets remain read-only. Converted audio and handoff trees are written under `data/processed/`. Data Engineering reports are stored under `artifacts/data_engineering/reports/`, categorized by type and release or run. Release snapshots retain their own report copies so their checksums remain self-contained.
 
-### 3. Planned modules (not implemented yet)
+### 3. `src/airameet_ai/model_development/asr/`
 
-ASR inference, API layer, and training pipelines will be added when Phase 2 starts. Empty placeholder packages were removed so `src/` only contains working code.
+AI-ASR-01 is implemented as a manifest-driven, zero-shot Whisper evaluation
+pipeline. Its modules separate local model validation/loading, audio conversion,
+baseline normalization and language grouping, inference, corpus metrics,
+profiling, checkpoint recovery, and orchestration. Whisper is not loaded when
+the package or application starts. Evaluation is opt-in through its CLI.
+The original `notebooks/ai-asr-01.ipynb` remains available as the source record;
+the reusable implementation follows its normalization, grouping, audio,
+decoding, and scoring behavior.
+
+Model discovery checks the configured local directory first, then valid
+Hugging Face cache snapshots, then downloads the official
+`openai/whisper-medium` snapshot into the persistent Hugging Face cache. The
+default local path is `/home/abdelrahmanelhelbawy/models/whisper-medium`; use
+`AIRAMEET_WHISPER_MODEL_PATH` or `--model-path` to configure it. Set
+`AIRAMEET_HF_CACHE_DIR` to choose another cache outside the repository. Every
+candidate is validated before it is loaded, and processor/model loading uses
+`local_files_only=True` against the validated local snapshot. Hugging Face
+snapshot downloads resume through the persistent cache after interruption.
+Weights are never downloaded into the repository.
+
+Hardware selection is automatic by default. A usable CUDA context selects the
+detected GPU with float16; unavailable CUDA, probe errors, or initialization
+errors select CPU with float32. Explicit `--device cpu` remains available and
+does not probe or initialize CUDA. If moving/loading on CUDA fails, the loader
+retries the same local weights on CPU. CPU scorecards report null VRAM values.
+Restored scorecards retain historical values, while restore metadata records
+the old machine under `historical_hardware` rather than presenting it as the
+current execution device.
+
+#### AI-ASR-01 baseline recovery and execution
+
+The recovery source is
+`/home/abdelrahmanelhelbawy/Downloads/AI_ASR_01_Baseline_Backup`, containing
+`predictions.jsonl` and `baseline_scorecard.json` or the archive
+`AI_ASR_01_Baseline_Backup.zip`. Restore and validate it without loading a model:
+
+```bash
+python scripts/restore_baseline_results.py
+python scripts/restore_baseline_results.py --backup /path/to/backup --output-dir /path/to/checkpoints
+```
+
+Valid extracted files take precedence; otherwise the expected ZIP is inspected.
+Invalid/missing backups are reported so the evaluation can be run. Partial
+records are preserved, successful utterance IDs are skipped, and missing or
+failed IDs are retried. JSONL updates are atomic and duplicate IDs are rejected.
+An invalid checkpoint stops without replacing files; use the explicit
+`--force-recompute --yes` path only after deciding to discard that output.
+The restored scorecard is copied byte-for-byte and is never regenerated during
+restoration. Historical recovery metadata has `evaluation_source: restored`;
+new full runs say `recomputed`, and completed/resumed runs say `resumed`.
+
+The default manifest is `data/asr-dataset/manifests/test.jsonl`; results are
+stored in `checkpoints/ai_asr_01/`. These are evaluation artifacts, not model
+weights. The preserved baseline uses Arabic (`ar`) transcription, temperature
+0, greedy decoding (`do_sample=False`, `num_beams=1`), 225 maximum new tokens,
+and 16 kHz audio.
+
+```bash
+python scripts/run_baseline_eval.py --manifest data/asr-dataset/manifests/test.jsonl
+python scripts/run_baseline_eval.py --resume
+python main.py --task AI-ASR-01 --resume
+```
+
+`--force-recompute` clears only the selected output directory and requires the
+additional explicit `--yes` flag. Without it, existing predictions are
+protected and complete successful results do not load Whisper again. A fresh
+or partial run validates pending audio paths before model discovery. Install
+the optional runtime with `python -m pip install -e '.[asr]'`.
+
+Run ASR unit and local-backup integration tests with:
+
+```bash
+pytest tests/model_development/asr -v
+```
 
 ### ASR Dataset Setup
 
